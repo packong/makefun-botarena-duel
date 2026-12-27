@@ -1,25 +1,40 @@
-// BotArena replayable duel: resource-control counter-bidding (Gemini-reviewed)
-type Order = { id: number; value: number; cost: number; size: number };
-class CounterBidder {
-  capacity = 10; won: [number, number][] = [];
-  constructor(private reserve = 0.35) {}
-  bid(o: Order, round: number, total: number): number | null {
-    if (this.capacity <= 0) return null;
-    const scarcity = 1 - this.capacity / 10, urgency = round / Math.max(total, 1);
-    const floor = o.cost * (1 + this.reserve + 0.6 * scarcity - 0.25 * urgency);
-    if ((o.value - floor) / o.size < 2 && urgency < 0.8) return null;
-    return Math.round(Math.min(floor, o.value * 0.92) * 100) / 100;
-  }
-  settle(o: Order, price: number) { this.capacity -= o.size; this.won.push([o.id, price]); }
+// BotArena entry program (Node 22, standard library only): copies the
+// static app in game/ and the screenshots in screenshots/ to /output and
+// writes /output/dossier.json with buildDossier from the vendored
+// make.fun game library (vendor/makefun-game.ts), unchanged, so the
+// gate's rebuilt dossier matches byte for byte.
+// Local run: mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+
+import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildDossier, DOSSIER_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+mkdirSync(out, { recursive: true });
+cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
+mkdirSync(join(out, 'screenshots'), { recursive: true });
+if (existsSync(join(here, 'screenshots'))) {
+  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 }
-function mulberry(seed: number) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-export function run(seed = 7, rounds = 40) {
-  const rng = mulberry(seed), bots = [new CounterBidder(), new CounterBidder(0.18)], log: unknown[] = [];
-  for (let r = 0; r < rounds; r++) {
-    const o: Order = { id: r, value: 40 + Math.floor(rng() * 100), cost: 15 + Math.floor(rng() * 55), size: 1 + Math.floor(rng() * 3) };
-    const bids = bots.map((b, i) => [b.bid(o, r, rounds), i] as const).filter(([p]) => p !== null) as [number, number][];
-    if (bids.length) { const [price, i] = bids.sort((a, b) => a[0] - b[0])[0]; bots[i].settle(o, price); log.push({ round: r, order: o, price, winner: i }); }
-  }
-  return { log };
+
+// The gate's caps: dossier source text 160 KiB, at most 4 screenshots of
+// at most 256 KiB, game/ at most 993 entries and 48 MiB, paths at most
+// 1000 UTF-8 bytes.
+const caps: DossierCaps = {
+  text_max_bytes: 163840,
+  screenshots: { max: 4, max_bytes: 262144 },
+  game_max_files: 993,
+  game_max_bytes: 50331648,
+  game_path_max_bytes: 1000,
+};
+
+const dossier = buildDossier(out, caps);
+if (Buffer.byteLength(dossier, 'utf8') > DOSSIER_MAX_BYTES) {
+  console.error(`dossier.json would exceed ${DOSSIER_MAX_BYTES} bytes`);
+  process.exit(1);
 }
-console.log(JSON.stringify(run(), null, 2));
+writeFileSync(join(out, 'dossier.json'), dossier);
+console.log(`BotArena handed in: game/ + screenshots/ + dossier.json -> ${out}`);
